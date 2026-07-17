@@ -5,10 +5,13 @@ Run:   python app.py
 Open:  http://127.0.0.1:5000
 """
 
-import os, sys, base64, pickle
+import os, sys, base64, pickle, logging, binascii
 import cv2
 import numpy as np
 from flask import Flask, request, jsonify, send_from_directory
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 # ── make sure imports work from same folder ────────────────
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -47,8 +50,13 @@ def img_to_b64(bgr):
 
 
 def actor_thumb(actor_key, size=(160, 160)):
+    # actor_key originates from stored labels; guard against path traversal
+    if not actor_key or os.path.basename(actor_key) != actor_key:
+        return None
     for base in [PROCESSED_DIR, DATASET_DIR]:
         folder = os.path.join(base, actor_key)
+        if os.path.commonpath([os.path.abspath(folder), os.path.abspath(base)]) != os.path.abspath(base):
+            continue
         if not os.path.isdir(folder):
             continue
         files = sorted(f for f in os.listdir(folder)
@@ -89,8 +97,9 @@ def setup():
         build_feature_database(PROCESSED_DIR, DB_PATH, method="HOG")
         load_matcher()
         return jsonify({"ok": True, "message": "Database built! Ready to match."})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        logger.exception("Database build failed")
+        return jsonify({"error": "Failed to build database. Check server logs."}), 500
 
 
 @app.route("/match", methods=["POST"])
@@ -145,7 +154,10 @@ def webcam_frame():
     if matcher is None:
         return jsonify({"error": "Database not ready."}), 503
     data = request.get_json(silent=True) or {}
-    raw  = base64.b64decode(data.get("frame", "").split(",")[-1])
+    try:
+        raw = base64.b64decode(data.get("frame", "").split(",")[-1], validate=True)
+    except (binascii.Error, ValueError):
+        return jsonify({"error": "Bad frame."}), 400
     img  = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         return jsonify({"error": "Bad frame."}), 400
