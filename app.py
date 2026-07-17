@@ -5,7 +5,7 @@ Run:   python app.py
 Open:  http://127.0.0.1:5000
 """
 
-import os, sys, base64, pickle
+import os, sys, base64, binascii, pickle
 import cv2
 import numpy as np
 from flask import Flask, request, jsonify, send_from_directory
@@ -33,16 +33,22 @@ matcher      = None
 
 def load_matcher():
     global matcher
-    if os.path.exists(DB_PATH):
-        matcher = FaceSimilarityMatcher(db_path=DB_PATH)
-        print("✅ Feature database loaded.")
-    else:
+    if not os.path.exists(DB_PATH):
         matcher = None
         print("⚠️  No database yet — go to Setup tab after adding actor images.")
+        return
+    try:
+        matcher = FaceSimilarityMatcher(db_path=DB_PATH)
+        print("✅ Feature database loaded.")
+    except Exception as e:
+        matcher = None
+        print(f"❌ Failed to load feature database: {e}")
 
 
 def img_to_b64(bgr):
-    _, buf = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    ok, buf = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    if not ok:
+        raise RuntimeError("Failed to encode image to JPEG.")
     return base64.b64encode(buf).decode()
 
 
@@ -107,34 +113,40 @@ def match():
     if img is None:
         return jsonify({"error": "Could not read image."}), 400
 
-    face_vec, face_rect = preprocessor.process(img)
+    try:
+        face_vec, face_rect = preprocessor.process(img)
 
-    # annotate
-    ann = img.copy()
-    if face_rect is not None:
-        x, y, w, h = face_rect
-        cv2.rectangle(ann, (x, y), (x+w, y+h), (40, 200, 100), 3)
-        cv2.putText(ann, "You", (x, max(y-10, 0)),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.9, (40, 200, 100), 2)
-    ah, aw = ann.shape[:2]
-    if aw > 420:
-        ann = cv2.resize(ann, (420, int(ah * 420 / aw)))
+        # annotate
+        ann = img.copy()
+        if face_rect is not None:
+            x, y, w, h = face_rect
+            cv2.rectangle(ann, (x, y), (x+w, y+h), (40, 200, 100), 3)
+            cv2.putText(ann, "You", (x, max(y-10, 0)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.9, (40, 200, 100), 2)
+        ah, aw = ann.shape[:2]
+        if aw > 420:
+            ann = cv2.resize(ann, (420, int(ah * 420 / aw)))
 
-    feat    = extractor.extract(
-        (face_vec * 255).astype(np.uint8) if face_vec.max() <= 1.0 else face_vec)
-    raw     = matcher.match(feat, top_k=5, method="BOTH")
-    hits    = raw.get("cosine") or raw.get("knn") or []
+        feat    = extractor.extract(
+            (face_vec * 255).astype(np.uint8) if face_vec.max() <= 1.0 else face_vec)
+        raw     = matcher.match(feat, top_k=5, method="BOTH")
+        hits    = raw.get("cosine") or raw.get("knn") or []
 
-    results = []
-    for actor_key, score in hits[:5]:
-        results.append({
-            "actor": actor_key.replace("_", " "),
-            "score": round(float(score) * 100, 1),
-            "thumb": actor_thumb(actor_key),
-        })
+        results = []
+        for actor_key, score in hits[:5]:
+            results.append({
+                "actor": actor_key.replace("_", " "),
+                "score": round(float(score) * 100, 1),
+                "thumb": actor_thumb(actor_key),
+            })
+
+        user_image = img_to_b64(ann)
+    except Exception as e:
+        app.logger.exception("Failed to process match request")
+        return jsonify({"error": f"Failed to process image: {e}"}), 500
 
     return jsonify({
-        "user_image":    img_to_b64(ann),
+        "user_image":    user_image,
         "face_detected": face_rect is not None,
         "results":       results,
     })
@@ -145,22 +157,33 @@ def webcam_frame():
     if matcher is None:
         return jsonify({"error": "Database not ready."}), 503
     data = request.get_json(silent=True) or {}
-    raw  = base64.b64decode(data.get("frame", "").split(",")[-1])
+    frame = data.get("frame", "")
+    if not frame:
+        return jsonify({"error": "No frame received."}), 400
+    try:
+        raw = base64.b64decode(frame.split(",")[-1])
+    except (binascii.Error, ValueError) as e:
+        return jsonify({"error": f"Invalid base64 frame: {e}"}), 400
     img  = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         return jsonify({"error": "Bad frame."}), 400
 
-    face_vec, _ = preprocessor.process(img)
-    feat = extractor.extract(
-        (face_vec * 255).astype(np.uint8) if face_vec.max() <= 1.0 else face_vec)
-    hits = matcher.match(feat, top_k=3, method="cosine").get("cosine", [])
+    try:
+        face_vec, _ = preprocessor.process(img)
+        feat = extractor.extract(
+            (face_vec * 255).astype(np.uint8) if face_vec.max() <= 1.0 else face_vec)
+        hits = matcher.match(feat, top_k=3, method="cosine").get("cosine", [])
+        results = [
+            {"actor": k.replace("_", " "),
+             "score": round(float(s) * 100, 1),
+             "thumb": actor_thumb(k, (100, 100))}
+            for k, s in hits
+        ]
+    except Exception as e:
+        app.logger.exception("Failed to process webcam frame")
+        return jsonify({"error": f"Failed to process frame: {e}"}), 500
 
-    return jsonify({"results": [
-        {"actor": k.replace("_", " "),
-         "score": round(float(s) * 100, 1),
-         "thumb": actor_thumb(k, (100, 100))}
-        for k, s in hits
-    ]})
+    return jsonify({"results": results})
 
 
 # ── start ──────────────────────────────────────────────────

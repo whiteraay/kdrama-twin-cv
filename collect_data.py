@@ -28,6 +28,8 @@ ACTORS = [
 ]
 
 CASCADE = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+if CASCADE.empty():
+    raise RuntimeError("Failed to load Haar cascade for face detection.")
 
 
 def get_urls(query, n=15):
@@ -38,7 +40,9 @@ def get_urls(query, n=15):
     except Exception as e:
         print(f"    [ERR] {e}"); return []
     m = re.search(r'vqd=([\d-]+)', html) or re.search(r'"vqd":"([\d-]+)"', html)
-    if not m: return []
+    if not m:
+        print(f"    [ERR] could not find vqd token for query: {query!r}")
+        return []
     params = urllib.parse.urlencode({"l":"us-en","o":"json","q":query,"vqd":m.group(1),"f":",,,,,","p":"1"})
     try:
         req = urllib.request.Request("https://duckduckgo.com/i.js?"+params,
@@ -56,9 +60,12 @@ def download(url, path):
         img  = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if img is None or img.shape[0] < 80 or img.shape[1] < 80:
             return False
-        cv2.imwrite(path, img)
+        if not cv2.imwrite(path, img):
+            print(f"    [ERR] failed to write image to {path}")
+            return False
         return True
-    except:
+    except Exception as e:
+        print(f"    [ERR] download failed for {url}: {e}")
         return False
 
 
