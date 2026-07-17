@@ -4,6 +4,8 @@ import os
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.preprocessing import normalize
 
+from utils import pretty_name
+
 
 def cosine_similarity(a, b):
     na, nb = np.linalg.norm(a), np.linalg.norm(b)
@@ -86,5 +88,5 @@ class FaceSimilarityMatcher:
         for method, hits in results.items():
             lines.append(f"\n── {method.upper()} ──")
             for i, (actor, score) in enumerate(hits, 1):
-                lines.append(f"  #{i} {actor.replace('_',' '):<22} {score:.1%}  {'█'*int(score*20)}")
+                lines.append(f"  #{i} {pretty_name(actor):<22} {score:.1%}  {'█'*int(score*20)}")
         return "\n".join(lines)
