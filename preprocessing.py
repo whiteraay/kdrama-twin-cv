@@ -2,14 +2,15 @@ import cv2
 import numpy as np
 import os
 
+from utils import create_face_cascade, is_image_file, iter_actor_dirs
+
 TARGET_SIZE  = (128, 128)
-CASCADE_PATH = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
 
 
 class ImagePreprocessor:
     def __init__(self, target_size=TARGET_SIZE):
         self.target_size  = target_size
-        self.face_cascade = cv2.CascadeClassifier(CASCADE_PATH)
+        self.face_cascade = create_face_cascade()
 
     def to_grayscale(self, img):
         return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -62,15 +63,12 @@ def preprocess_dataset(dataset_dir="dataset/actors", output_dir="dataset/process
     pre = ImagePreprocessor()
     ok = fail = 0
     results = {}
-    for actor in sorted(os.listdir(dataset_dir)):
-        apath = os.path.join(dataset_dir, actor)
-        if not os.path.isdir(apath):
-            continue
+    for actor, apath in iter_actor_dirs(dataset_dir):
         opath = os.path.join(output_dir, actor)
         os.makedirs(opath, exist_ok=True)
         results[actor] = []
         for fname in sorted(os.listdir(apath)):
-            if not fname.lower().endswith((".jpg",".jpeg",".png")):
+            if not is_image_file(fname):
                 continue
             img = cv2.imread(os.path.join(apath, fname))
             if img is None:

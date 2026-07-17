@@ -7,7 +7,6 @@ Open:  http://127.0.0.1:5000
 
 import os, sys, base64, pickle
 import cv2
-import numpy as np
 from flask import Flask, request, jsonify, send_from_directory
 
 # ── make sure imports work from same folder ────────────────
@@ -18,6 +17,7 @@ os.chdir(ROOT)          # always run relative to app.py location
 from preprocessing       import ImagePreprocessor
 from feature_extraction  import FeatureExtractor, build_feature_database
 from similarity_matching import FaceSimilarityMatcher
+from utils               import decode_image, is_image_file, pretty_name, to_uint8
 
 app = Flask(__name__, static_folder=os.path.join(ROOT, "static"))
 app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024
@@ -51,8 +51,7 @@ def actor_thumb(actor_key, size=(160, 160)):
         folder = os.path.join(base, actor_key)
         if not os.path.isdir(folder):
             continue
-        files = sorted(f for f in os.listdir(folder)
-                       if f.lower().endswith((".jpg", ".jpeg", ".png")))
+        files = sorted(f for f in os.listdir(folder) if is_image_file(f))
         if files:
             img = cv2.imread(os.path.join(folder, files[0]))
             if img is not None:
@@ -102,8 +101,7 @@ def match():
     if not f:
         return jsonify({"error": "No image received."}), 400
 
-    arr = np.frombuffer(f.read(), dtype=np.uint8)
-    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    img = decode_image(f.read())
     if img is None:
         return jsonify({"error": "Could not read image."}), 400
 
@@ -120,15 +118,14 @@ def match():
     if aw > 420:
         ann = cv2.resize(ann, (420, int(ah * 420 / aw)))
 
-    feat    = extractor.extract(
-        (face_vec * 255).astype(np.uint8) if face_vec.max() <= 1.0 else face_vec)
+    feat    = extractor.extract(to_uint8(face_vec))
     raw     = matcher.match(feat, top_k=5, method="BOTH")
     hits    = raw.get("cosine") or raw.get("knn") or []
 
     results = []
     for actor_key, score in hits[:5]:
         results.append({
-            "actor": actor_key.replace("_", " "),
+            "actor": pretty_name(actor_key),
             "score": round(float(score) * 100, 1),
             "thumb": actor_thumb(actor_key),
         })
@@ -146,17 +143,16 @@ def webcam_frame():
         return jsonify({"error": "Database not ready."}), 503
     data = request.get_json(silent=True) or {}
     raw  = base64.b64decode(data.get("frame", "").split(",")[-1])
-    img  = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+    img  = decode_image(raw)
     if img is None:
         return jsonify({"error": "Bad frame."}), 400
 
     face_vec, _ = preprocessor.process(img)
-    feat = extractor.extract(
-        (face_vec * 255).astype(np.uint8) if face_vec.max() <= 1.0 else face_vec)
+    feat = extractor.extract(to_uint8(face_vec))
     hits = matcher.match(feat, top_k=3, method="cosine").get("cosine", [])
 
     return jsonify({"results": [
-        {"actor": k.replace("_", " "),
+        {"actor": pretty_name(k),
          "score": round(float(s) * 100, 1),
          "thumb": actor_thumb(k, (100, 100))}
         for k, s in hits

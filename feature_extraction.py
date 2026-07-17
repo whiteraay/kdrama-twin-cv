@@ -3,6 +3,8 @@ import numpy as np
 import os
 import pickle
 
+from utils import iter_actor_dirs, is_image_file, to_uint8
+
 
 class FeatureExtractor:
     def __init__(self, method="HOG"):
@@ -13,9 +15,7 @@ class FeatureExtractor:
             (128,128), (16,16), (8,8), (8,8), 9)
 
     def _to_u8(self, img):
-        if img.dtype != np.uint8:
-            img = (img * 255).astype(np.uint8)
-        return img
+        return to_uint8(img)
 
     def extract_hog(self, img):
         img = cv2.resize(self._to_u8(img), (128,128))
@@ -63,13 +63,10 @@ def build_feature_database(processed_dir="dataset/processed",
         print(f"⚠️  {processed_dir} not found. Run preprocessing first.")
         return None
 
-    for actor in sorted(os.listdir(processed_dir)):
-        apath = os.path.join(processed_dir, actor)
-        if not os.path.isdir(apath):
-            continue
+    for actor, apath in iter_actor_dirs(processed_dir):
         db[actor] = []
         for fname in sorted(os.listdir(apath)):
-            if not fname.lower().endswith((".jpg",".png")):
+            if not is_image_file(fname):
                 continue
             img = cv2.imread(os.path.join(apath, fname), cv2.IMREAD_GRAYSCALE)
             if img is None:

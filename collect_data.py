@@ -5,7 +5,8 @@ Run:  python collect_data.py
 import os, time, re, json
 import urllib.request, urllib.parse
 import cv2
-import numpy as np
+
+from utils import create_face_cascade, decode_image
 
 SAVE_DIR   = "dataset/actors"
 MAX_IMAGES = 10
@@ -27,7 +28,7 @@ ACTORS = [
     "Han Hyo Joo actress",
 ]
 
-CASCADE = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+CASCADE = create_face_cascade()
 
 
 def get_urls(query, n=15):
@@ -52,8 +53,7 @@ def get_urls(query, n=15):
 def download(url, path):
     try:
         data = urllib.request.urlopen(urllib.request.Request(url,headers=HEADERS), timeout=8).read()
-        arr  = np.frombuffer(data, np.uint8)
-        img  = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        img  = decode_image(data)
         if img is None or img.shape[0] < 80 or img.shape[1] < 80:
             return False
         cv2.imwrite(path, img)
