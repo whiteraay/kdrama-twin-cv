@@ -63,6 +63,7 @@ def build_feature_database(processed_dir="dataset/processed",
         print(f"⚠️  {processed_dir} not found. Run preprocessing first.")
         return None
 
+    skipped = 0
     for actor in sorted(os.listdir(processed_dir)):
         apath = os.path.join(processed_dir, actor)
         if not os.path.isdir(apath):
@@ -71,19 +72,38 @@ def build_feature_database(processed_dir="dataset/processed",
         for fname in sorted(os.listdir(apath)):
             if not fname.lower().endswith((".jpg",".png")):
                 continue
-            img = cv2.imread(os.path.join(apath, fname), cv2.IMREAD_GRAYSCALE)
+            src = os.path.join(apath, fname)
+            img = cv2.imread(src, cv2.IMREAD_GRAYSCALE)
             if img is None:
+                skipped += 1
+                print(f"  [SKIP] could not read {src}")
                 continue
-            feat = ext.extract(img)
+            try:
+                feat = ext.extract(img)
+            except Exception as e:
+                skipped += 1
+                print(f"  [SKIP] feature extraction failed for {src}: {e}")
+                continue
             db[actor].append(feat)
             labels.append(actor)
             vectors.append(feat)
             print(f"  [FEAT] {actor}/{fname} dim={feat.shape[0]}")
 
+    if skipped:
+        print(f"⚠️  Skipped {skipped} unreadable/invalid image(s).")
+
+    if not vectors:
+        raise ValueError(
+            f"No feature vectors were extracted from {processed_dir}. "
+            "Ensure it contains preprocessed actor images.")
+
     data = {"db": db, "labels": labels,
             "vectors": np.array(vectors, np.float32), "method": method}
-    with open(output_path, "wb") as f:
-        pickle.dump(data, f)
+    try:
+        with open(output_path, "wb") as f:
+            pickle.dump(data, f)
+    except OSError as e:
+        raise OSError(f"Failed to write feature database to {output_path}: {e}") from e
     print(f"\n✅ Saved {len(vectors)} vectors → {output_path}")
     return data
 

@@ -10,6 +10,8 @@ class ImagePreprocessor:
     def __init__(self, target_size=TARGET_SIZE):
         self.target_size  = target_size
         self.face_cascade = cv2.CascadeClassifier(CASCADE_PATH)
+        if self.face_cascade.empty():
+            raise RuntimeError(f"Failed to load Haar cascade from {CASCADE_PATH}")
 
     def to_grayscale(self, img):
         return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -58,6 +60,8 @@ class ImagePreprocessor:
 
 
 def preprocess_dataset(dataset_dir="dataset/actors", output_dir="dataset/processed"):
+    if not os.path.isdir(dataset_dir):
+        raise FileNotFoundError(f"Dataset directory not found: {dataset_dir}")
     os.makedirs(output_dir, exist_ok=True)
     pre = ImagePreprocessor()
     ok = fail = 0
@@ -72,12 +76,21 @@ def preprocess_dataset(dataset_dir="dataset/actors", output_dir="dataset/process
         for fname in sorted(os.listdir(apath)):
             if not fname.lower().endswith((".jpg",".jpeg",".png")):
                 continue
-            img = cv2.imread(os.path.join(apath, fname))
+            src = os.path.join(apath, fname)
+            img = cv2.imread(src)
             if img is None:
+                fail += 1
+                print(f"  [FAIL] could not read {src}")
                 continue
-            face, _ = pre.process(img, for_display=True)
-            out = os.path.join(opath, fname)
-            cv2.imwrite(out, face)
+            try:
+                face, _ = pre.process(img, for_display=True)
+                out = os.path.join(opath, fname)
+                if not cv2.imwrite(out, face):
+                    raise IOError(f"cv2.imwrite returned False for {out}")
+            except Exception as e:
+                fail += 1
+                print(f"  [FAIL] {actor}/{fname}: {e}")
+                continue
             results[actor].append(out)
             ok += 1
             print(f"  [OK] {actor}/{fname}")

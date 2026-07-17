@@ -59,13 +59,20 @@ class FaceSimilarityMatcher:
     def __init__(self, db_path="models/feature_db.pkl"):
         self.db  = None
         self.knn = KNNMatcher(k=5)
-        if os.path.exists(db_path):
+        if not os.path.exists(db_path):
+            raise FileNotFoundError(f"Feature database not found: {db_path}")
+        try:
             with open(db_path, "rb") as f:
-                self.db = pickle.load(f)
-            if len(self.db["vectors"]) > 0:
-                self.knn.train(self.db["vectors"], self.db["labels"])
-        else:
-            print(f"⚠️  DB not found: {db_path}")
+                db = pickle.load(f)
+        except (pickle.UnpicklingError, EOFError, OSError) as e:
+            raise ValueError(f"Failed to load feature database {db_path}: {e}") from e
+        missing = {"vectors", "labels"} - set(db)
+        if missing:
+            raise ValueError(
+                f"Feature database {db_path} is malformed; missing keys: {sorted(missing)}")
+        self.db = db
+        if len(self.db["vectors"]) > 0:
+            self.knn.train(self.db["vectors"], self.db["labels"])
 
     def match(self, query, top_k=5, method="BOTH"):
         if self.db is None:
